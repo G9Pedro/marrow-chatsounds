@@ -1,0 +1,105 @@
+namespace chatsounds
+
+/// Adds a chat line with this translation key and returns the sounds it made as `(sound, volume, pitch)`.
+priv fn line(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, text: str) -> Vec<(u64, f32, f32)> {
+    let seq: u64 = marrow.sim_push_client_message_with_key(sim, marrow.MSG_KIND_SYSTEM, 0u64, 0u64, text, key)
+    let before: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.sounds.len() })
+    let ev: marrow.ChatLineAddedEvent = marrow.ChatLineAddedEvent { seq, kind: marrow.MSG_KIND_SYSTEM, scroll_lines: 0u32 }
+    marrow.sim_raise_chat_line_added(sim, ev)
+    provide { marrow.SimHost(sim) } {
+        on_chat_line_added(ev)
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<(u64, f32, f32)>>(sim, |mut st: marrow.SimState| -> Vec<(u64, f32, f32)> {
+        let out: Vec<(u64, f32, f32)> = []
+        for i in before..st.sounds.len() {
+            out.push((st.sounds[i].sound_hash, st.sounds[i].volume, st.sounds[i].pitch))
+        }
+        out
+    })
+}
+
+priv fn played(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, sound: str, volume: f32, pitch: f32) -> bool {
+    let got: Vec<(u64, f32, f32)> = line(sim, key, "text")
+    if got.len() != 1u64 {
+        return false
+    }
+    let (hash, v, p) = got[0u64]
+    hash == marrow.channel_hash(sound) && v == volume && p == pitch
+}
+
+priv fn set(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, value: str) {
+    provide { marrow.SimHost(sim) } {
+        marrow.Save.cfg_set(key, value)
+        on_config_reload()
+    }
+}
+
+priv fn close(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    provide { marrow.SimHost(sim) } {
+        on_shutdown()
+    }
+}
+
+test "each kind of message has upstream's sound, volume and pitch" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    assert played(sim, "multiplayer.player.joined", "minecraft:block.barrel.open", 1.0f32, 1.0f32)
+    assert played(sim, "multiplayer.player.joined.renamed", "minecraft:block.barrel.open", 1.0f32, 1.0f32)
+    assert played(sim, "multiplayer.player.left", "minecraft:block.barrel.close", 1.0f32, 1.0f32)
+    assert played(sim, "death.attack.mob", "minecraft:block.bell.use", 1.0f32, 0.1f32)
+    assert played(sim, "commands.message.display.incoming", "minecraft:entity.villager.work_cartographer", 1.0f32, 1.0f32)
+    assert played(sim, "chat.type.advancement.goal", "minecraft:entity.experience_orb.pickup", 1.0f32, 1.0f32)
+    assert played(sim, "chat.type.text", "minecraft:entity.item.pickup", 0.3f32, 0.3f32)
+    assert played(sim, "commands.seed.success", "minecraft:entity.item.pickup", 0.3f32, 0.3f32)
+    close(sim)
+}
+
+test "a line without a key is an ordinary message whatever it says" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    for text in ["Steve joined the game", "Unknown or incomplete command", "death.fell"] {
+        let got: Vec<(u64, f32, f32)> = line(sim, "", text)
+        assert got.len() == 1u64
+        let (hash, _, _) = got[0u64]
+        assert hash == marrow.channel_hash("minecraft:entity.item.pickup")
+    }
+    close(sim)
+}
+
+test "a switched off kind is silent and does not fall back to the message sound" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    set(sim, "join.enabled", "false")
+    assert line(sim, "multiplayer.player.joined", "x").len() == 0u64
+    assert line(sim, "multiplayer.player.left", "x").len() == 1u64
+    set(sim, "message.enabled", "false")
+    assert line(sim, "chat.type.text", "x").len() == 0u64
+    assert line(sim, "", "x").len() == 0u64
+    assert line(sim, "death.fell.accident.generic", "x").len() == 1u64
+    close(sim)
+}
+
+test "sound, volume and pitch follow the settings, within their limits" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    set(sim, "death.sound", "  block.anvil.land ")
+    set(sim, "death.volume", "7")
+    set(sim, "death.pitch", "-3")
+    assert played(sim, "death.attack.mob", "minecraft:block.anvil.land", 1.0f32, 0.0f32)
+    set(sim, "death.volume", "NaN")
+    set(sim, "death.pitch", "1.5")
+    set(sim, "death.sound", "mymod:ding")
+    assert played(sim, "death.attack.mob", "mymod:ding", 1.0f32, 1.5f32)
+    set(sim, "death.sound", " ")
+    assert line(sim, "death.attack.mob", "x").len() == 0u64
+    close(sim)
+}
+
+test "the settings have upstream's four options for each of six kinds" {
+    let schema: content.CfgSchema = config_schema()
+    assert schema.fields.len() == 24u64
+    assert schema.fields[0u64].def_str == "true"
+    assert schema.fields[3u64].def_str == "minecraft:block.barrel.open"
+    assert schema.fields[10u64].def_str == "0.1"
+    assert schema.fields[21u64].def_str == "0.3"
+}

@@ -1,0 +1,125 @@
+// Written new in Blood after the behaviour of AlurienFlame/Chatsounds (MIT).
+namespace chatsounds
+
+priv const JOIN: u64 = 0u64
+priv const LEAVE: u64 = 1u64
+priv const DEATH: u64 = 2u64
+priv const PM: u64 = 3u64
+priv const ADVANCEMENT: u64 = 4u64
+priv const MESSAGE: u64 = 5u64
+
+/// Option name, default sound, volume and pitch of each kind of message, in the order above.
+priv const KINDS: [(str, str, f64, f64); 6] = [
+    ("join", "minecraft:block.barrel.open", 1.0f64, 1.0f64),
+    ("leave", "minecraft:block.barrel.close", 1.0f64, 1.0f64),
+    ("death", "minecraft:block.bell.use", 1.0f64, 0.1f64),
+    ("pm", "minecraft:entity.villager.work_cartographer", 1.0f64, 1.0f64),
+    ("advancement", "minecraft:entity.experience_orb.pickup", 1.0f64, 1.0f64),
+    ("message", "minecraft:entity.item.pickup", 0.3f64, 0.3f64),
+]
+
+/// One kind of message as the player set it. `sound == 0` plays nothing.
+@derive(Copy)
+priv struct Kind {
+    enabled: bool
+    volume: f32
+    pitch: f32
+    sound: u64
+}
+
+@derive(Copy)
+priv struct Options {
+    kinds: [Kind; 6]
+}
+
+priv fn label(mut s: content.CfgSchema, move field: content.CfgField) {
+    let key: str = field.key.clone()
+    content.CfgSchema.add(mut s, field.client().with_label("text.autoconfig.chatsounds.option.$key"))
+}
+
+/// The settings screen Marrow draws.
+pub fn config_schema() -> content.CfgSchema {
+    let s: content.CfgSchema = content.CfgSchema.for_mod("chatsounds")
+    let kinds: [(str, str, f64, f64); 6] = KINDS
+    for i in 0u64..6u64 {
+        let (name, sound, volume, pitch) = kinds[i]
+        label(mut s, content.CfgField.flag("$name.enabled", true))
+        label(mut s, content.CfgField.float("$name.volume", 0.0f64, 1.0f64, volume))
+        label(mut s, content.CfgField.float("$name.pitch", 0.0f64, 2.0f64, pitch))
+        label(mut s, content.CfgField.text("$name.sound", sound))
+    }
+    s
+}
+
+/// The sound event hash of an id as the player typed it.
+priv fn sound_hash(id: str) -> u64 {
+    let id: str = id.trim()
+    if id.is_empty() {
+        return 0u64
+    }
+    if id.contains(":") {
+        return marrow.channel_hash(id)
+    }
+    marrow.channel_hash("minecraft:$id")
+}
+
+priv fn read_options() -> Options needs { marrow.Save } {
+    let off: Kind = Kind { enabled: false, volume: 0.0f32, pitch: 0.0f32, sound: 0u64 }
+    let kinds: [Kind; 6] = [off; 6]
+    let table: [(str, str, f64, f64); 6] = KINDS
+    for i in 0u64..6u64 {
+        let (name, sound, volume, pitch) = table[i]
+        kinds[i] = Kind {
+            enabled: marrow.cfg_bool("$name.enabled", true)
+            volume: std.f32.max(0.0f32, std.f32.min(1.0f32, marrow.cfg_f32("$name.volume", volume.to_f32())))
+            pitch: std.f32.max(0.0f32, std.f32.min(2.0f32, marrow.cfg_f32("$name.pitch", pitch.to_f32())))
+            sound: sound_hash(marrow.Save.cfg_get("$name.sound", sound))
+        }
+    }
+    Options { kinds }
+}
+
+/// The kind of a chat line by the translation key of its text, never by the words. A line
+/// without a key (typed by a server or a mod) is an ordinary message.
+priv fn kind_of(key: str) -> u64 {
+    if key.contains("multiplayer.player.joined") {
+        return JOIN
+    }
+    if key.contains("multiplayer.player.left") {
+        return LEAVE
+    }
+    if key.contains("death.") {
+        return DEATH
+    }
+    if key.contains("commands.message.display.") {
+        return PM
+    }
+    if key.contains("chat.type.advancement.") {
+        return ADVANCEMENT
+    }
+    MESSAGE
+}
+
+pub fn on_chat_line_added(ev: marrow.ChatLineAddedEvent) needs { marrow.Core, marrow.Ui, marrow.Save } {
+    let .Some(lease) = marrow.state_claim_client<std.Box<Options>>() { std.Box.new<Options>(read_options()) } else { return }
+    defer marrow.state_release<std.Box<Options>>(move lease)
+    let v: [Options] = std.Box.view_of_mut<Options>(mut lease.value)
+    let buf: [u8; 256] = [0u8; 256]
+    let len: i64 = marrow.Ui.client_message_key(ev.seq, mut buf)
+    let n: u64 = if len > 0i64 { std.num.min<u64>(len.to_u64(), 256u64) } else { 0u64 }
+    let kind: Kind = v[0u64].kinds[kind_of(std.text.from_utf8_lossy(buf[0u64..n]))]
+    if !kind.enabled || kind.sound == 0u64 {
+        return
+    }
+    let here: marrow.Vec3d = marrow.Vec3d { x: 0.0f64, y: 0.0f64, z: 0.0f64 }
+    let _: bool = marrow.Ui.play_client_sound(kind.sound, marrow.SOUND_SOURCE_PLAYERS, kind.volume, kind.pitch, true, here)
+}
+
+/// Read the options again at the next line.
+pub fn on_config_reload() needs { marrow.Core } {
+    marrow.state_drop_client<std.Box<Options>>()
+}
+
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_client<std.Box<Options>>()
+}

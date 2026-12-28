@@ -1,0 +1,23 @@
+// Unofficial Marrow port of AlurienFlame/Chatsounds (MIT).
+// Not made by or affiliated with the upstream authors.
+Mod {
+    id: "chatsounds"
+    name: "Chat Sounds (Unofficial Marrow Port)"
+    version: "0.0.1"
+    description: "Plays a sound for chat messages: joins, leaves, deaths, private messages and advancements each have their own. Unofficial Marrow port of Chat Sounds."
+    side: .Client
+    sdk: "^0.3.19"
+    mc: ["26.4.1"]
+    license: "MIT"
+    authors: ["G9Pedro", "AlurienFlame (upstream)"]
+    repo: "https://github.com/G9Pedro/marrow-chatsounds"
+    homepage: "https://github.com/G9Pedro/marrow-chatsounds"
+    issues: "https://github.com/G9Pedro/marrow-chatsounds/issues"
+    icon: "assets/chatsounds/icon.png"
+    namespaces: ["chatsounds"]
+    caps: [.Hud, .Assets, .Save]
+    hooks: [.ChatLineAdded, .ConfigReload, .Shutdown]
+    has_config_screen: true
+    client_config: ["join.enabled", "join.volume", "join.pitch", "join.sound", "leave.enabled", "leave.volume", "leave.pitch", "leave.sound", "death.enabled", "death.volume", "death.pitch", "death.sound", "pm.enabled", "pm.volume", "pm.pitch", "pm.sound", "advancement.enabled", "advancement.volume", "advancement.pitch", "advancement.sound", "message.enabled", "message.volume", "message.pitch", "message.sound"]
+    deps: []
+}
